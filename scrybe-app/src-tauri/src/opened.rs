@@ -28,6 +28,7 @@ impl Default for OpenQueue {
 impl OpenQueue {
     /// Record a path the OS asked us to open. Returns the path when the
     /// frontend is already listening and the caller should emit it now.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))] // only macOS delivers RunEvent::Opened
     pub fn push(&mut self, path: String) -> Option<String> {
         match &mut self.pending {
             Some(queue) => {
