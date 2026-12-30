@@ -469,6 +469,66 @@ for (const full of [false, true]) {
   }
 }
 
+// #253: ten stable saves do not prove that the first save kept the Liquid.
+// "blocked" records observed data loss, never an approved serialization.
+// A change to that evidence requires reviewing the first save again.
+const liquidCases = [
+  { name: "tag alone", input: "{% link _posts/x.md %}\n",
+    blocked: "{% link \\_posts/x.md %}\n" },
+  { name: "output mid-sentence", input: "See {{ site.data.nav[0].title }} here.\n",
+    blocked: "See {{ site.data.nav\\[0].title }} here.\n" },
+  { name: "punctuation inside", input: "{{ _value[0] | replace: '*', '_' }}\n",
+    blocked: "{{ *value\\[0] \\| replace: '\\*', '*' }}\n" },
+  { name: "table cell", input: "| Expression | Meaning |\n|---|---|\n| {{ a \\| b }} | Liquid filter |\n" },
+  { name: "link destination", input: "[x]({% link _posts/x.md %})\n",
+    expected: "\\[x]\\({% link _posts/x.md %})\n",
+    blocked: "\\[x]\\({% link \\_posts/x.md %})\n" },
+  { name: "inline code", input: "`{{ _value[0] | times: 2 }}`\n" },
+  { name: "adjacent emphasis", input: "*before*{{ site.data.nav[0] }}*after*\n",
+    blocked: "*before*{{ site.data.nav\\[0] }}*after*\n" },
+  { name: "unclosed opener", input: "{% _posts [0] *\n",
+    expected: "{% \\_posts \\[0] \\*\n" },
+];
+for (const full of [false, true]) {
+  const editor = full ? "full Crepe" : "CrepeBuilder";
+  for (const entry of liquidCases) {
+    test(`Liquid verbatim ${editor}: ${entry.name}`, async t => {
+      const save = source => withCrepe(source, crepe => crepe.editor.action(ctx => ({
+        output: crepe.getMarkdown(), parsed: ctx.get(parserCtx)(source).toJSON(),
+      })), full);
+      const first = await save(entry.input);
+      const saved = await save(first.output);
+      t.diagnostic(`${JSON.stringify(entry.input)} -> ${JSON.stringify(first.output)}`);
+      assert.equal(saved.output, first.output, "second save changed the first output");
+      let previous = saved;
+      for (let i = 2; i <= 10; i++) {
+        previous = await save(previous.output);
+        assert.deepEqual(previous.parsed, saved.parsed, `document changed at cycle ${i}`);
+        assert.equal(previous.output, first.output, `serialization changed at cycle ${i}`);
+      }
+      if (entry.blocked) {
+        assert.equal(first.output, entry.blocked, "first save changed, review the Liquid blocker");
+      }
+      await t.test("first save preserves the parsed document and authored bytes", {
+        todo: entry.blocked && "#253: Liquid does not survive the first save",
+      }, () => {
+        assert.deepEqual(saved.parsed, first.parsed, "document changed on first save");
+        assert.equal(first.output, entry.expected ?? entry.input, "Liquid bytes changed");
+      });
+    });
+  }
+  test(`Liquid verbatim blocker: ${editor} loses authored backslashes while parsing`, async () => {
+    const authored = '{{ value | replace: "\\*", "" }}\n';
+    const unescaped = '{{ value | replace: "*", "" }}\n';
+    await withCrepe("", crepe => crepe.editor.action(ctx => {
+      const parse = ctx.get(parserCtx);
+      assert.notEqual(authored, unescaped);
+      assert.deepEqual(parse(authored).toJSON(), parse(unescaped).toJSON(),
+        "the same document cannot encode both spellings");
+    }), full);
+  });
+}
+
 const attentionCases = [
   { name: "strong period after word", before: "uncertainty", marked: ".", after: "", mark: "strong",
     expected: "uncertaint&#x79;**.**\n" },
